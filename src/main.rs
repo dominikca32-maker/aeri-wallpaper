@@ -81,6 +81,10 @@ const DARK: [(f32, PCWSTR, PCWSTR); 3] = [(1.1, w!("As in Aeri"), w!("Wie in Aer
 
 /// The menu is in German where Windows is, else in English.
 fn t(en: PCWSTR, de: PCWSTR) -> PCWSTR {
+    // For English pictures from a German Windows.
+    if std::env::var_os("AERI_ENGLISH").is_some() {
+        return en;
+    }
     // SAFETY: only asks for a number; its lower ten bits are the language, 7 is German.
     if unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() } & 0x3FF == 7 { de } else { en }
 }
@@ -693,6 +697,10 @@ fn main() -> Result<()> {
         if let Some(i) = args.iter().position(|a| a == "--picture") {
             return picture(args.get(i + 1).map_or("picture.bmp", String::as_str), args.get(i + 2).and_then(|s| s.parse().ok()).unwrap_or(3.0));
         }
+        if let Some(i) = args.iter().position(|a| a == "--film") {
+            let n = |k: usize, or: f32| args.get(i + k).and_then(|s| s.parse().ok()).unwrap_or(or);
+            return film(args.get(i + 1).map_or("film.raw", String::as_str), [n(2, 960.0), n(3, 540.0), n(4, 10.0), n(5, 20.0)]);
+        }
         if let Some(i) = args.iter().position(|a| a == "--switch") {
             // 1: not running, 2: no such thing to switch.
             let Some(entry) = args.get(i + 1).and_then(|w| entry(w)) else { std::process::exit(2) };
@@ -785,6 +793,37 @@ fn main() -> Result<()> {
             }
         }
     }
+}
+
+/// `--film file.raw width height seconds rate`: the same, going on, every picture's bytes (blue,
+/// green, red, one unused) one after the other, for README films.
+fn film(path: &str, [w, h, secs, rate]: [f32; 4]) -> Result<()> {
+    aeri::start(HWND::default(), WM_NULL);
+    let mut app = App::new(HWND::default());
+    let until = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < until && aeri::NOW.lock().unwrap().new.is_none() {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    app.gpu = Some(Gpu::new()?);
+    app.news();
+    (app.blend, app.alpha, app.motion, app.bars) = (1.0, 1.0, 1.0, 1.0);
+    let mut m = desk::monitors().into_iter().find(|m| m.main).expect("a main screen");
+    m.rect = RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
+    (m.work, m.scale) = (m.rect, h / 1440.0);
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let start = Instant::now();
+    for i in 0..(secs * rate) as u32 {
+        std::thread::sleep((start + Duration::from_secs_f32(i as f32 / rate)).saturating_duration_since(Instant::now()));
+        app.news();
+        app.follow_mix(1.0 / rate);
+        if app.mix.is_none() {
+            toward(&mut app.blend, 1.0, 1.0 / rate / CROSSFADE);
+        }
+        app.sound.poll();
+        app.time = 20.0 + i as f32 / rate * app.set.speed;
+        out.write_all(&app.gpu.as_ref().expect("just made").picture(w as u32, h as u32, &app.frame(&m))?)?;
+    }
+    Ok(())
 }
 
 /// `--picture file.bmp [seconds]`: the background for what Aeri plays, as a picture file,
