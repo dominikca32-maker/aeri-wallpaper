@@ -37,12 +37,18 @@ pub struct Frame {
     pub accent: [f32; 3],
     pub radius: f32,
     pub bars: [f32; BARS],
-    /// Left, top, side, corner radius.
-    pub cover: [f32; 4],
+    /// The playing song's cover and the one before: left, top, side, corner radius.
+    pub covers: [[f32; 4]; 2],
     /// Left, top, width, height.
     pub text: [f32; 4],
-    pub card_alpha: f32,
-    pub _pad: [f32; 3],
+    pub note: [f32; 4],
+    /// How plain each cover is, then its shadow.
+    pub cover_alpha: [f32; 2],
+    pub cover_shade: [f32; 2],
+    pub text_alpha: [f32; 2],
+    pub note_alpha: f32,
+    /// 1: the cover before is over the playing song's.
+    pub before_on_top: f32,
 }
 
 pub struct Gpu {
@@ -61,6 +67,18 @@ pub struct Surface {
     size: (u32, u32),
     _target: IDCompositionTarget,
     _visual: IDCompositionVisual,
+}
+
+/// An RGBA square `w` wide at half its size.
+fn halved(px: &[u8], w: usize) -> Vec<u8> {
+    let n = w / 2;
+    (0..n * n * 4)
+        .map(|i| {
+            let (x, y, c) = (i / 4 % n, i / 4 / n, i % 4);
+            let at = |dx, dy| px[((2 * y + dy) * w + 2 * x + dx) * 4 + c] as u32;
+            ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8
+        })
+        .collect()
 }
 
 fn made<T>(v: Option<T>) -> Result<T> {
@@ -129,26 +147,28 @@ impl Gpu {
     }
 
     /// The playing song's card and the one before. Only the bindings keep the textures.
-    pub fn cards(&self, now: &Card, before: &Card) -> Result<()> {
+    pub fn cards(&self, now: &Card, before: &Card, note: &(Vec<u8>, (usize, usize))) -> Result<()> {
         let texture = |data: &[u8], (w, h): (usize, usize), bytes: usize, format| -> Result<Option<ID3D11ShaderResourceView>> {
             // Nothing bound reads as see-through black.
             if w * h == 0 || data.len() != w * h * bytes {
                 return Ok(None);
             }
-            let desc = D3D11_TEXTURE2D_DESC { Width: w as u32, Height: h as u32, MipLevels: 1, ArraySize: 1, Format: format, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: D3D11_USAGE_IMMUTABLE, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32, ..Default::default() };
-            let start = D3D11_SUBRESOURCE_DATA { pSysMem: data.as_ptr() as _, SysMemPitch: (w * bytes) as u32, SysMemSlicePitch: 0 };
+            // The cover smaller too, for where it's shown small.
+            let small = if bytes == 4 { let half = halved(data, w); let quarter = halved(&half, w / 2); vec![half, quarter] } else { Vec::new() };
+            let desc = D3D11_TEXTURE2D_DESC { Width: w as u32, Height: h as u32, MipLevels: small.len() as u32 + 1, ArraySize: 1, Format: format, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: D3D11_USAGE_IMMUTABLE, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32, ..Default::default() };
+            let start: Vec<_> = std::iter::once(data).chain(small.iter().map(Vec::as_slice)).enumerate().map(|(i, d)| D3D11_SUBRESOURCE_DATA { pSysMem: d.as_ptr() as _, SysMemPitch: ((w >> i) * bytes) as u32, SysMemSlicePitch: 0 }).collect();
             let (mut t, mut v) = (None, None);
             // SAFETY: the data is as big as described, checked above.
             unsafe {
-                self.device.CreateTexture2D(&desc, Some(&start), Some(&mut t))?;
+                self.device.CreateTexture2D(&desc, Some(start.as_ptr()), Some(&mut t))?;
                 self.device.CreateShaderResourceView(&made(t)?, None, Some(&mut v))?;
             }
             Ok(v)
         };
         let cover = |c: &Card| texture(&c.cover, (COVER, COVER), 4, DXGI_FORMAT_R8G8B8A8_UNORM);
         let text = |c: &Card| texture(&c.text, c.size, 1, DXGI_FORMAT_R8_UNORM);
-        let views = [cover(now)?, cover(before)?, text(now)?, text(before)?];
-        // SAFETY: four views for four slots.
+        let views = [cover(now)?, cover(before)?, text(now)?, text(before)?, texture(&note.0, note.1, 1, DXGI_FORMAT_R8_UNORM)?];
+        // SAFETY: a view for each slot.
         unsafe { self.ctx.PSSetShaderResources(2, Some(&views)) };
         Ok(())
     }

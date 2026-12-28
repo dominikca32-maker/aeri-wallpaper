@@ -4,6 +4,8 @@ use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Gdi::*;
 use windows::core::{HSTRING, w};
 
+use crate::mix::Look;
+
 /// Pixels along each side of the kept cover.
 pub const COVER: usize = 512;
 
@@ -37,7 +39,31 @@ impl Card {
 /// Title over artist, centred, cut with "…" where they're too long. Drawn by GDI: its
 /// library is loaded anyway, and it finds a font for any script.
 pub fn text(title: &str, artist: &str, side: f32) -> (Vec<u8>, (usize, usize)) {
-    let (w, h) = text_size(side);
+    let size = text_size(side);
+    let split = size.1 * 56 / 100;
+    write(size, DT_CENTER, &[(title, side * 0.064, 600, 245, 0, split), (artist, side * 0.047, 400, 180, split, size.1)])
+}
+
+/// The box of what says the next song's name, for a cover `side` wide.
+pub fn note_size(look: Look, side: f32) -> (usize, usize) {
+    if look == Look::Grow { ((side * 0.95) as usize, (side * 0.14) as usize) } else { ((side * 1.7) as usize, (side * 0.08) as usize) }
+}
+
+/// The next song's name: beside its small cover, or as a line of its own.
+pub fn note(look: Look, title: &str, artist: &str, side: f32) -> (Vec<u8>, (usize, usize)) {
+    let size = note_size(look, side);
+    let split = size.1 * 56 / 100;
+    // SAFETY: a text from this program.
+    let next = unsafe { crate::t(w!("Next"), w!("Gleich")).to_string() }.unwrap_or_default();
+    match look {
+        Look::Grow => write(size, DT_LEFT, &[(title, side * 0.05, 600, 235, 0, split), (artist, side * 0.04, 400, 175, split, size.1)]),
+        Look::Line => write(size, DT_CENTER, &[(&format!("{next}: {title}"), side * 0.05, 400, 200, 0, size.1)]),
+        _ => (Vec::new(), (0, 0)),
+    }
+}
+
+/// Lines of text: what, how high, how bold, how light, from and to where down.
+fn write((w, h): (usize, usize), place: DRAW_TEXT_FORMAT, lines: &[(&str, f32, i32, u32, usize, usize)]) -> (Vec<u8>, (usize, usize)) {
     let mut out = vec![0; w * h];
     // SAFETY: the bitmap is w x h with 4 bytes a pixel and read before it's deleted; whatever
     // is made here is deleted here.
@@ -48,14 +74,13 @@ pub fn text(title: &str, artist: &str, side: f32) -> (Vec<u8>, (usize, usize)) {
         if let Ok(bitmap) = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
             let old = SelectObject(dc, bitmap.into());
             SetBkMode(dc, TRANSPARENT);
-            let split = h as i32 * 56 / 100;
-            for (line, px, weight, grey, top, bottom) in [(title, side * 0.064, 600, 245u32, 0, split), (artist, side * 0.047, 400, 180, split, h as i32)] {
+            for &(line, px, weight, grey, top, bottom) in lines {
                 let font = CreateFontW(-(px as i32), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI"));
                 let before = SelectObject(dc, font.into());
                 SetTextColor(dc, COLORREF(grey * 0x010101));
                 let mut line = HSTRING::from(line).to_vec();
                 if !line.is_empty() {
-                    DrawTextW(dc, &mut line, &mut RECT { left: 0, top, right: w as i32, bottom }, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+                    DrawTextW(dc, &mut line, &mut RECT { left: 0, top: top as i32, right: w as i32, bottom: bottom as i32 }, place | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
                 }
                 SelectObject(dc, before);
                 let _ = DeleteObject(font.into());

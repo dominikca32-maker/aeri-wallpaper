@@ -9,6 +9,7 @@ mod art;
 mod card;
 mod desk;
 mod gpu;
+mod mix;
 mod settings;
 mod sound;
 
@@ -104,6 +105,26 @@ struct Screen {
     shown: bool,
 }
 
+/// What's kept of a song on show.
+#[derive(Default)]
+struct Shown {
+    id: String,
+    title: String,
+    artist: String,
+    /// Its cover as it came, to work the colours out again at another brightness.
+    small: Option<Vec<art::Px>>,
+}
+
+/// The mix on show: `now` is the song coming, `before` the one it leaves.
+struct Mixing {
+    left: Shown,
+    look: mix::Look,
+    /// 0..1: how far what announces it has come up.
+    on: f32,
+    /// 0..1: how far through it is.
+    p: f32,
+}
+
 struct App {
     main: HWND,
     set: Settings,
@@ -111,12 +132,16 @@ struct App {
     place: Option<Place>,
     screens: Vec<Screen>,
     sound: sound::Sound,
-    /// The song's cover as it came, to work the colours out again at another brightness.
-    cover: Option<Vec<art::Px>>,
     now: Art,
     before: Art,
-    title: String,
-    artist: String,
+    shown: Shown,
+    /// What Aeri last said is playing.
+    playing_song: Option<aeri::Song>,
+    mix: Option<Mixing>,
+    /// The song the last mix left, which Aeri may still name for a moment.
+    left: Option<String>,
+    /// The next song's name, for a mix.
+    note: (Vec<u8>, (usize, usize)),
     card: Card,
     card_before: Card,
     /// 0..1: how much of the card shows.
@@ -156,18 +181,22 @@ impl App {
         let set = Settings::load();
         let idle = art::idle(set.brightness);
         let now = Instant::now();
-        Self { main, gpu: None, place: None, screens: Vec::new(), sound: sound::Sound::new(), cover: None, now: idle.clone(), before: idle, title: String::new(), artist: String::new(), card: Card::default(), card_before: Card::default(), card_alpha: set.cover as u8 as f32, song: false, playing: false, blend: 1.0, alpha: 0.0, motion: 0.0, bars: 0.0, time: 0.0, last: now, looked: now, built: now, set }
+        Self { main, gpu: None, place: None, screens: Vec::new(), sound: sound::Sound::new(), now: idle.clone(), before: idle, shown: Shown::default(), playing_song: None, mix: None, left: None, note: Default::default(), card: Card::default(), card_before: Card::default(), card_alpha: set.cover as u8 as f32, song: false, playing: false, blend: 1.0, alpha: 0.0, motion: 0.0, bars: 0.0, time: 0.0, last: now, looked: now, built: now, set }
     }
 
-    fn colours(&self) -> Art {
-        self.cover.as_ref().map_or_else(|| art::idle(self.set.brightness), |c| art::process(c, self.set.brightness))
+    fn colours(&self, song: &Shown) -> Art {
+        song.small.as_ref().map_or_else(|| art::idle(self.set.brightness), |c| art::process(c, self.set.brightness))
     }
 
     fn change_colours(&mut self) {
+        if let Some(m) = &self.mix {
+            (self.before, self.now) = (self.colours(&m.left), self.colours(&self.shown));
+            return self.upload();
+        }
         let k = ease(self.blend);
         self.before = art::between(&self.before, &self.now, k);
         self.card_before = if k >= 1.0 { self.card.clone() } else { Card::between(&self.card_before, &self.card, k) };
-        self.now = self.colours();
+        self.now = self.colours(&self.shown);
         self.blend = 0.0;
         self.upload();
     }
@@ -176,7 +205,7 @@ impl App {
         if let Some(gpu) = &self.gpu {
             gpu.upload(0, &self.now);
             gpu.upload(1, &self.before);
-            if let Err(e) = gpu.cards(&self.card, &self.card_before) {
+            if let Err(e) = gpu.cards(&self.card, &self.card_before, &self.note) {
                 log(&format!("cover: {e}"));
             }
         }
@@ -184,16 +213,38 @@ impl App {
 
     fn news(&mut self) {
         let mut now = aeri::NOW.lock().unwrap();
-        let new = now.new.take();
+        if let Some(new) = now.new.take() {
+            if self.left.as_ref() != Some(&new.id) {
+                self.left = None;
+            }
+            self.playing_song = Some(new);
+        }
         (self.song, self.playing) = (now.song, now.playing);
         drop(now);
-        if let Some(new) = new {
+        self.settle();
+    }
+
+    /// Shows what Aeri says is playing, unless a mix into or out of it takes care of that.
+    fn settle(&mut self) {
+        let Some(song) = &self.playing_song else { return };
+        let same = (&song.id, &song.title, &song.artist) == (&self.shown.id, &self.shown.title, &self.shown.artist) && song.cover.is_some() == self.shown.small.is_some();
+        // Aeri goes over to the next song before its mix is heard.
+        let coming = aeri::MIX.lock().unwrap().as_ref().is_some_and(|m| m.song.id == song.id && m.from == self.shown.id && m.t() < m.len);
+        if self.mix.is_some() || same || coming || self.left.as_ref() == Some(&song.id) {
+            return;
+        }
+        let song = song.clone();
+        self.turn_to(song);
+    }
+
+    /// From what's on show to `new`.
+    fn turn_to(&mut self, new: aeri::Song) {
             let (small, big) = new.cover.map_or((None, Vec::new()), |mut c| {
                 let light = (art::cover_light(&c.small) * 256.0) as u32;
                 c.big.chunks_exact_mut(4).flat_map(|p| &mut p[..3]).for_each(|v| *v = (*v as u32 * light / 256) as u8);
                 (Some(c.small), c.big)
             });
-            (self.cover, self.title, self.artist) = (small, new.title, new.artist);
+            self.shown = Shown { id: new.id, title: new.title, artist: new.artist, small };
             self.change_colours();
             self.card.cover = big;
             self.write_text(side_of(&desk::monitors()));
@@ -201,11 +252,68 @@ impl App {
             if self.alpha == 0.0 {
                 self.blend = 1.0;
             }
+    }
+
+    /// Goes along with a mix Aeri announced, from a little before it to its end, or back out
+    /// of it when it's called off.
+    fn follow_mix(&mut self, dt: f32) {
+        let plan = aeri::MIX.lock().unwrap().clone();
+        if self.mix.is_none() {
+            let Some(plan) = plan.filter(|m| m.from == self.shown.id && m.song.id != m.from && self.blend >= 1.0) else { return };
+            let ahead = if plan.look == mix::Look::Off { 0.0 } else { mix::AHEAD };
+            if !(-ahead..plan.len).contains(&plan.t()) {
+                return;
+            }
+            log(&format!("mix: heard in {:.1} s, {:.1} s long, {:?}", -plan.t(), plan.len, plan.look));
+            let left = std::mem::take(&mut self.shown);
+            self.note = card::note(plan.look, &plan.song.title, &plan.song.artist, side_of(&desk::monitors()));
+            self.turn_to(plan.song);
+            self.blend = 0.0;
+            self.mix = Some(Mixing { left, look: plan.look, on: 0.0, p: 0.0 });
+            return;
         }
+        let m = self.mix.as_mut().expect("checked above");
+        let playing = self.playing_song.as_ref().map(|s| s.id.as_str()).unwrap_or_default();
+        // Till Aeri takes it back, or plays something else altogether.
+        // The one after it is announced as soon as this one is over.
+        let after = plan.as_ref().is_some_and(|n| n.from == self.shown.id);
+        let plan = plan.filter(|n| n.song.id == self.shown.id && [&m.left.id, &self.shown.id].iter().any(|id| *id == playing));
+        let (to_new, over);
+        match &plan {
+            Some(plan) => {
+                let t = plan.t();
+                toward(&mut m.on, 1.0, dt / 1.2);
+                toward(&mut m.p, mix::warped(t, plan.len, plan.swap), dt);
+                (to_new, over) = (true, t >= plan.len && m.p >= 1.0);
+            }
+            None => {
+                to_new = after || playing == self.shown.id || (playing != m.left.id && m.p > 0.5);
+                toward(&mut m.p, if to_new { 1.0 } else { 0.0 }, dt / 1.2);
+                if !to_new && m.p == 0.0 {
+                    toward(&mut m.on, 0.0, dt / 0.8);
+                }
+                over = if to_new { m.p >= 1.0 } else { m.on == 0.0 };
+            }
+        }
+        if !over {
+            return;
+        }
+        let m = self.mix.take().expect("checked above");
+        self.blend = 1.0;
+        log(if to_new { "mix: next song" } else { "mix: called off" });
+        if to_new {
+            self.left = self.playing_song.as_ref().is_some_and(|s| s.id == m.left.id).then_some(m.left.id);
+        } else {
+            self.shown = m.left;
+            std::mem::swap(&mut self.now, &mut self.before);
+            std::mem::swap(&mut self.card, &mut self.card_before);
+            self.upload();
+        }
+        self.settle();
     }
 
     fn write_text(&mut self, side: f32) {
-        (self.card.text, self.card.size) = card::text(&self.title, &self.artist, side);
+        (self.card.text, self.card.size) = card::text(&self.shown.title, &self.shown.artist, side);
     }
 
     fn wanted(&self) -> bool {
@@ -282,7 +390,7 @@ impl App {
 
     /// Whether there's anything left to draw or to wait for.
     fn active(&self) -> bool {
-        self.moving() || (self.wanted() && (self.screens.is_empty() || self.screens.iter().any(|s| s.stale)))
+        self.mix.is_some() || aeri::MIX.lock().unwrap().as_ref().is_some_and(|m| m.t() < m.len) || self.moving() || (self.wanted() && (self.screens.is_empty() || self.screens.iter().any(|s| s.stale)))
     }
 
     fn moving(&self) -> bool {
@@ -297,13 +405,31 @@ impl App {
     fn frame(&self, m: &Monitor) -> Frame {
         let (w, h) = ((m.rect.right - m.rect.left) as f32, (m.rect.bottom - m.rect.top) as f32);
         let gap = 4.0 * m.scale;
-        let blend = ease(self.blend);
+        let blend = self.mix.as_ref().map_or_else(|| ease(self.blend), |m| ease(m.p));
         // In the middle of what's over the bars, whether they show or not.
         let side = side_of(std::slice::from_ref(m));
         let (tw, th) = card::text_size(side);
         let (top, bottom) = ((m.work.top - m.rect.top) as f32, (m.work.bottom - m.rect.top) as f32 - h * 0.22);
         let below = side * 1.07;
         let y = (top + (bottom - top - below - th as f32) / 2.0).round();
+        let x = ((w - side) / 2.0).round();
+        let card = ease(self.card_alpha);
+        let rest = [x, y, side, side * 0.035];
+        let (mut covers, mut cover_alpha, mut cover_shade, mut text_alpha) = ([rest; 2], [blend, if blend >= 1.0 { 0.0 } else if self.card.cover.is_empty() { 1.0 - blend } else { 1.0 }], [blend, 1.0 - blend], [blend, 1.0 - blend]);
+        let (mut words_down, mut note, mut note_alpha) = (0.0, [0.0; 4], 0.0);
+        if let Some(m) = &self.mix {
+            let at = mix::places(m.look, (y - top) / side - 0.08, (bottom - y - below - th as f32) / side, m.on, m.p);
+            let put = |s: mix::Spot| [x + side * (s.right + (1.0 - s.scale) / 2.0), y + side * (s.down + (1.0 - s.scale) / 2.0), side * s.scale, side * 0.035 * s.scale.max(0.5)];
+            covers = [put(at.next), put(at.old)];
+            cover_alpha = [at.next.alpha, at.old.alpha];
+            cover_shade = if matches!(m.look, mix::Look::Line | mix::Look::Off) { [m.p, 1.0 - m.p] } else { cover_alpha };
+            text_alpha = [at.next_words, at.old_words];
+            (words_down, note_alpha) = ((at.words_down * side).round(), at.note);
+            let (nw, nh) = card::note_size(m.look, side);
+            let (nw, nh) = (nw as f32, nh as f32);
+            // Beside the small cover, or over the big one.
+            note = if m.look == mix::Look::Grow { [covers[0][0] + covers[0][2] + side * 0.06, covers[0][1] + (covers[0][2] - nh) / 2.0, nw, nh].map(f32::round) } else { [(w - nw) / 2.0, y - side * 0.05 - nh, nw, nh].map(f32::round) };
+        }
         let level = if self.set.pulse { self.sound.meter.level.min(0.5) * self.motion } else { 0.0 };
         Frame {
             blend,
@@ -324,10 +450,14 @@ impl App {
             accent: std::array::from_fn(|c| self.before.accent[c] + (self.now.accent[c] - self.before.accent[c]) * blend),
             radius: 3.0 * m.scale,
             bars: self.sound.meter.bars,
-            cover: [((w - side) / 2.0).round(), y, side, side * 0.035],
-            text: [((w - tw as f32) / 2.0).round(), (y + below).round(), tw as f32, th as f32],
-            card_alpha: ease(self.card_alpha),
-            _pad: [0.0; 3],
+            covers,
+            text: [((w - tw as f32) / 2.0).round(), (y + below).round() + words_down, tw as f32, th as f32],
+            note,
+            cover_alpha: cover_alpha.map(|a| a * card),
+            cover_shade: cover_shade.map(|a| a * card),
+            text_alpha: text_alpha.map(|a| a * card),
+            note_alpha: note_alpha * card,
+            before_on_top: self.mix.as_ref().is_some_and(|m| m.look == mix::Look::Stack) as u8 as f32,
         }
     }
 
@@ -335,6 +465,8 @@ impl App {
     fn step(&mut self) {
         let dt = self.last.elapsed().as_secs_f32();
         self.last = Instant::now();
+        // What nobody sees needs no fading.
+        self.follow_mix(if self.visible() { dt.min(0.1) } else { 10.0 });
         if self.wanted() && self.screens.is_empty() {
             if self.built.elapsed() > Duration::from_secs(1) || self.gpu.is_none() {
                 if let Err(e) = self.build() {
@@ -348,11 +480,12 @@ impl App {
             self.look();
         }
         let visible = self.visible();
-        // What nobody sees needs no fading.
         let dt = if visible { dt.min(0.1) } else { 10.0 };
         let to = if self.wanted() { 1.0 } else { 0.0 };
         toward(&mut self.alpha, to, dt / APPEAR);
-        toward(&mut self.blend, 1.0, dt / CROSSFADE);
+        if self.mix.is_none() {
+            toward(&mut self.blend, 1.0, dt / CROSSFADE);
+        }
         toward(&mut self.card_alpha, self.set.cover as u8 as f32, dt / 0.6);
         toward(&mut self.motion, if self.playing { 1.0 } else { 0.0 }, dt / 0.8);
         if visible {
@@ -558,7 +691,7 @@ fn main() -> Result<()> {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         if let Some(i) = args.iter().position(|a| a == "--picture") {
-            return picture(args.get(i + 1).map_or("picture.bmp", String::as_str));
+            return picture(args.get(i + 1).map_or("picture.bmp", String::as_str), args.get(i + 2).and_then(|s| s.parse().ok()).unwrap_or(3.0));
         }
         if let Some(i) = args.iter().position(|a| a == "--switch") {
             // 1: not running, 2: no such thing to switch.
@@ -573,7 +706,11 @@ fn main() -> Result<()> {
             return Ok(());
         }
         ALWAYS.store(args.iter().any(|a| a == "--always"), Relaxed);
-        let _only = CreateMutexW(None, true, w!("Local\\AeriWallpaper"))?;
+        let _only = CreateMutexW(None, true, &windows::core::HSTRING::from(match aeri::port() {
+            26540 => "Local\\AeriWallpaper".to_owned(),
+            // A test, beside the one in use.
+            port => format!("Local\\AeriWallpaper{port}"),
+        }))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             return Ok(());
         }
@@ -650,9 +787,9 @@ fn main() -> Result<()> {
     }
 }
 
-/// `--picture file.bmp`: the background for what Aeri plays now, as a picture file; `--bars`
-/// adds some without music.
-fn picture(path: &str) -> Result<()> {
+/// `--picture file.bmp [seconds]`: the background for what Aeri plays, as a picture file,
+/// after following it that long; `--bars` adds some without music.
+fn picture(path: &str, secs: f32) -> Result<()> {
     aeri::start(HWND::default(), WM_NULL);
     let mut app = App::new(HWND::default());
     let until = Instant::now() + Duration::from_secs(8);
@@ -661,8 +798,13 @@ fn picture(path: &str) -> Result<()> {
     }
     app.news();
     (app.blend, app.alpha, app.motion, app.time) = (1.0, 1.0, 1.0, 20.0);
-    let until = Instant::now() + Duration::from_secs(3);
+    let until = Instant::now() + Duration::from_secs_f32(secs);
     while Instant::now() < until {
+        app.news();
+        app.follow_mix(0.033);
+        if app.mix.is_none() {
+            toward(&mut app.blend, 1.0, 0.033 / CROSSFADE);
+        }
         app.sound.poll();
         std::thread::sleep(Duration::from_millis(33));
     }

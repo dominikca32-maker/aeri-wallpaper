@@ -117,6 +117,9 @@ pub fn idle(user_brightness: f32) -> Art {
 
 /// The picture on screen `k` of the way from `a` to `b`, for a song skipped mid-fade.
 pub fn between(a: &Art, b: &Art, k: f32) -> Art {
+    if k >= 1.0 {
+        return b.clone();
+    }
     let mix = |x: f32, y: f32| x + (y - x) * k;
     let dim = mix(a.dim, b.dim).max(0.001);
     let px = a.px.iter().zip(&b.px).map(|(p, q)| std::array::from_fn(|c| (mix(p[c] * a.dim, q[c] * b.dim) / dim).min(1.0))).collect();

@@ -1,5 +1,6 @@
 //! What Aeri plays on this PC, and only that (Windows' per-process loopback): the 24 bars and
 //! the loudness, measured as Aeri does (its src/audio/spectrum.rs and `level`, GPL-3.0).
+//! While Aeri sends its own measurements (`aeri::BARS`), those are shown and nothing is recorded.
 //! Drained from the drawing loop, so there's no thread for it.
 
 use std::f32::consts::PI;
@@ -79,6 +80,20 @@ impl Meter {
         }
     }
 
+    /// Takes what Aeri measured, smoothed already.
+    fn take(&mut self, sent: &[u8; 25]) {
+        for (shown, v) in self.bars.iter_mut().zip(sent) {
+            *shown += (*v as f32 / 255.0 - *shown) * 0.7;
+        }
+        // Brought to the usual loudness as in `measure`.
+        let rms = sent[24] as f32 / 255.0;
+        self.peak = if rms > self.peak { self.peak + (rms - self.peak) * 0.3 } else { self.peak * 0.999 };
+        self.level = if rms > 0.0 { (rms * (USUAL_RMS * 1.4 / self.peak.max(1e-3)).clamp(0.5, 300.0)).min(1.0) } else { 0.0 };
+        if sent.iter().any(|&v| v > 0) {
+            self.heard = Some(Instant::now());
+        }
+    }
+
     fn measure(&mut self) {
         let rms = (self.total / WINDOW as f32).sqrt();
         // Halves in about 14 s.
@@ -148,11 +163,13 @@ enum State {
 pub struct Sound {
     state: State,
     pub meter: Meter,
+    /// When the last of Aeri's own bars came that are shown.
+    taken: Option<Instant>,
 }
 
 impl Sound {
     pub fn new() -> Self {
-        Self { state: State::Off, meter: Meter::new() }
+        Self { state: State::Off, meter: Meter::new(), taken: None }
     }
 
     pub fn stop(&mut self) {
@@ -166,6 +183,17 @@ impl Sound {
 
     /// Starts listening if it isn't, and measures what has come in since the last call.
     pub fn poll(&mut self) {
+        let sent = crate::aeri::BARS.lock().unwrap().filter(|(_, at)| at.elapsed() < Duration::from_millis(1500));
+        if let Some((sent, at)) = sent {
+            if !matches!(self.state, State::Off) {
+                self.stop();
+            }
+            if self.taken != Some(at) {
+                self.taken = Some(at);
+                self.meter.take(&sent);
+            }
+            return;
+        }
         let next = match &self.state {
             State::Off => Some(Self::ask()),
             State::Failed(at) if at.elapsed() > Duration::from_secs(10) => Some(Self::ask()),

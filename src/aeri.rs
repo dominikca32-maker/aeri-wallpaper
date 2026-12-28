@@ -4,7 +4,7 @@
 use std::io::{BufReader, Error, Read, Result, Write};
 use std::net::TcpStream;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Imaging::*;
@@ -30,13 +30,16 @@ pub struct Now {
     pub new: Option<Song>,
 }
 
+#[derive(Clone)]
 pub struct Song {
+    pub id: String,
     /// `None`: it has none.
     pub cover: Option<Cover>,
     pub title: String,
     pub artist: String,
 }
 
+#[derive(Clone)]
 pub struct Cover {
     /// 64x64, for the colours.
     pub small: Vec<Px>,
@@ -45,6 +48,61 @@ pub struct Cover {
 }
 
 pub static NOW: Mutex<Now> = Mutex::new(Now { song: false, playing: false, new: None });
+
+/// The bars and the loudness as Aeri measures them, and when they came. It sends them when
+/// they're heard, on a speaker in the network too, where there's no sound on this PC.
+pub static BARS: Mutex<Option<([u8; 25], Instant)>> = Mutex::new(None);
+
+/// A mix into another song, as Aeri announces it.
+#[derive(Clone)]
+pub struct Mix {
+    pub from: String,
+    pub song: Song,
+    pub look: crate::mix::Look,
+    /// It's heard `wait` seconds after `at`.
+    at: Instant,
+    wait: f32,
+    pub len: f32,
+    /// When the basses trade, in seconds from its start.
+    pub swap: Option<f32>,
+}
+
+impl Mix {
+    /// Seconds into it; negative before it.
+    pub fn t(&self) -> f32 {
+        self.at.elapsed().as_secs_f32() - self.wait
+    }
+}
+
+/// The mix that's coming or on, till Aeri takes it back.
+pub static MIX: Mutex<Option<Mix>> = Mutex::new(None);
+
+#[derive(serde::Deserialize)]
+struct MixNews {
+    mix: Option<MixWire>,
+}
+
+#[derive(serde::Deserialize)]
+struct MixWire {
+    from: String,
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    artist: String,
+    cover_url: Option<String>,
+    #[serde(default)]
+    look: String,
+    #[serde(rename = "in")]
+    wait: f32,
+    len: f32,
+    swap: Option<f32>,
+}
+
+enum News {
+    Playing(Snapshot),
+    Mix(Option<MixWire>, Instant),
+}
 
 #[derive(serde::Deserialize)]
 struct Snapshot {
@@ -68,19 +126,32 @@ pub fn start(hwnd: HWND, msg: u32) {
         // SAFETY: this thread's own COM apartment, for the picture decoder.
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let mut shown: Option<(String, Option<String>, String, String)> = None;
+        // The next song's cover, fetched ahead of its mix.
+        let mut ahead: Option<(String, Cover)> = None;
+        let fetched = |url: &str| cover(url).inspect_err(|e| crate::log(&format!("cover: {e}"))).ok();
         loop {
-            let ended = listen(&mut |s| {
+            let ended = listen(&mut |news| {
+                let s = match news {
+                    News::Playing(s) => s,
+                    News::Mix(m, at) => {
+                        let mix = m.map(|m| {
+                            if let Some(url) = &m.cover_url
+                                && ahead.as_ref().is_none_or(|a| a.0 != *url)
+                            {
+                                ahead = fetched(url).map(|c| (url.clone(), c));
+                            }
+                            let cover = m.cover_url.as_ref().and_then(|url| ahead.as_ref().filter(|a| a.0 == *url)).map(|a| a.1.clone());
+                            Mix { from: m.from, song: Song { id: m.id, cover, title: m.title, artist: m.artist }, look: crate::mix::Look::from_key(&m.look), at, wait: m.wait, len: m.len.max(0.05), swap: m.swap }
+                        });
+                        *MIX.lock().unwrap() = mix;
+                        return tell();
+                    }
+                };
                 let song = s.id.map(|id| (id, s.cover_url, s.title, s.artist));
                 let mut changed = false;
-                if let Some((_, url, title, artist)) = song.as_ref().filter(|_| song != shown) {
-                    let cover = url.as_deref().and_then(|url| match cover(url) {
-                        Ok(px) => Some(px),
-                        Err(e) => {
-                            crate::log(&format!("cover: {e}"));
-                            None
-                        }
-                    });
-                    NOW.lock().unwrap().new = Some(Song { cover, title: title.clone(), artist: artist.clone() });
+                if let Some((id, url, title, artist)) = song.as_ref().filter(|_| song != shown) {
+                    let cover = url.as_ref().and_then(|url| ahead.as_ref().filter(|a| a.0 == *url).map(|a| a.1.clone()).or_else(|| fetched(url)));
+                    NOW.lock().unwrap().new = Some(Song { id: id.clone(), cover, title: title.clone(), artist: artist.clone() });
                     shown = song.clone();
                     changed = true;
                 }
@@ -92,6 +163,7 @@ pub fn start(hwnd: HWND, msg: u32) {
                     tell();
                 }
             });
+            *MIX.lock().unwrap() = None;
             let was = {
                 let mut now = NOW.lock().unwrap();
                 now.playing = false;
@@ -112,7 +184,7 @@ fn bad(what: &str) -> Error {
 }
 
 /// Connects and hands every message to `each` until the connection ends.
-fn listen(each: &mut dyn FnMut(Snapshot)) -> Result<()> {
+fn listen(each: &mut dyn FnMut(News)) -> Result<()> {
     let port = port();
     let mut out = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(2))?;
     out.write_all(format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: YWVyaS1oaW50ZXJncnVuZA==\r\nSec-WebSocket-Version: 13\r\n\r\n").as_bytes())?;
@@ -129,6 +201,12 @@ fn listen(each: &mut dyn FnMut(Snapshot)) -> Result<()> {
     if !head.starts_with(b"HTTP/1.1 101") {
         return Err(bad("not a WebSocket"));
     }
+    // Asks for the bars and the mixes, "masked" with zeroes as a client has to; an older Aeri
+    // ignores it.
+    for what in ["bars", "mix"] {
+        let ask = format!(r#"{{"cmd":"{what}","value":true}}"#);
+        out.write_all(&[&[0x81, 0x80 | ask.len() as u8, 0, 0, 0, 0], ask.as_bytes()].concat())?;
+    }
     let mut message = Vec::new();
     loop {
         let (last, kind, data) = frame(&mut input)?;
@@ -139,11 +217,17 @@ fn listen(each: &mut dyn FnMut(Snapshot)) -> Result<()> {
                     return Err(bad("message too long"));
                 }
                 if last {
-                    match serde_json::from_slice(&message) {
-                        Ok(s) => each(s),
+                    let news = if message.starts_with(b"{\"mix\"") { serde_json::from_slice::<MixNews>(&message).map(|m| News::Mix(m.mix, Instant::now())) } else { serde_json::from_slice(&message).map(News::Playing) };
+                    match news {
+                        Ok(n) => each(n),
                         Err(e) => crate::log(&format!("aeri: {e}")),
                     }
                     message.clear();
+                }
+            }
+            2 if last && message.is_empty() => {
+                if let Ok(bars) = data.try_into() {
+                    *BARS.lock().unwrap() = Some((bars, Instant::now()));
                 }
             }
             8 => return Ok(()),

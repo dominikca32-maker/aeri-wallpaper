@@ -9,9 +9,12 @@ cbuffer U : register(b0) {
   float gap, bar_w, bar_bottom, bar_max;
   float3 accent; float radius;
   float4 bars[6];
-  float4 cover;       // left, top, side, corner radius
+  float4 place_a;     // the covers: left, top, side, corner radius
+  float4 place_b;
   float4 text;        // left, top, width, height
-  float card_alpha;
+  float4 note;
+  float cover_alpha_a, cover_alpha_b, shade_a, shade_b;
+  float text_alpha_a, text_alpha_b, note_alpha, before_on_top;
 };
 Texture2D tex_a : register(t0);
 Texture2D tex_b : register(t1);
@@ -19,6 +22,7 @@ Texture2D cover_a : register(t2);
 Texture2D cover_b : register(t3);
 Texture2D text_a : register(t4);
 Texture2D text_b : register(t5);
+Texture2D note_a : register(t6);
 SamplerState samp : register(s0);
 
 static const uint GRID = 64;
@@ -81,6 +85,20 @@ float box(float2 p, float2 mid, float2 half_size, float r) {
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
+float3 put(Texture2D cover, float4 place, float strength, float shadow, float3 color, float2 pos) {
+  float side = place.z;
+  float2 at = (pos - place.xy) / max(side, 1.0);
+  [branch] if (strength + shadow > 0.0 && all(at > -0.25) && all(at < 1.25)) {
+    float4 c = cover.SampleLevel(samp, saturate(at), max(log2(512.0 / max(side, 1.0)) - 0.3, 0.0));
+    float2 mid = place.xy + side * 0.5;
+    float shade = saturate(1.0 - box(pos, mid + float2(0, side * 0.03), side * 0.5, place.w) / (side * 0.16));
+    color *= 1.0 - 0.45 * shade * shade * c.a * shadow;
+    float a = saturate(0.5 - box(pos, mid, side * 0.5, place.w)) * strength;
+    color = color * (1.0 - c.a * a) + c.rgb * a;
+  }
+  return color;
+}
+
 float4 ps(V i) : SV_Target {
   float2 w = saturate(i.warped);
   float3 color = grade(tex_a.SampleLevel(samp, w, 0).rgb) * dim_a;
@@ -99,22 +117,19 @@ float4 ps(V i) : SV_Target {
     float d = box(i.pos.xy, mid, half_size, r);
     color = lerp(color, accent, 0.35 * bars_alpha * saturate(0.5 - d));
   }
-  // The cover with a soft shadow, and the title and artist under it.
-  float side = cover.z;
-  float2 at = (i.pos.xy - cover.xy) / max(side, 1.0);
-  [branch] if (card_alpha > 0.0 && all(at > -0.25) && all(at < 1.25)) {
-    float4 c = lerp(cover_b.SampleLevel(samp, saturate(at), 0), cover_a.SampleLevel(samp, saturate(at), 0), blend);
-    float2 mid = cover.xy + side * 0.5;
-    float shade = saturate(1.0 - box(i.pos.xy, mid + float2(0, side * 0.03), side * 0.5, cover.w) / (side * 0.16));
-    color *= 1.0 - 0.45 * shade * shade * c.a * card_alpha;
-    float a = saturate(0.5 - box(i.pos.xy, mid, side * 0.5, cover.w)) * card_alpha;
-    color = color * (1.0 - c.a * a) + c.rgb * a;
+  // The covers, each with a soft shadow, and the title and artist under them.
+  if (before_on_top > 0.5) {
+    color = put(cover_a, place_a, cover_alpha_a, shade_a, color, i.pos.xy);
+    color = put(cover_b, place_b, cover_alpha_b, shade_b, color, i.pos.xy);
+  } else {
+    color = put(cover_b, place_b, cover_alpha_b, shade_b, color, i.pos.xy);
+    color = put(cover_a, place_a, cover_alpha_a, shade_a, color, i.pos.xy);
   }
   float2 t = (i.pos.xy - text.xy) / max(text.zw, 1.0);
-  [branch] if (card_alpha > 0.0 && all(t > 0.0) && all(t < 1.0)) {
-    float a = lerp(text_b.SampleLevel(samp, t, 0).r, text_a.SampleLevel(samp, t, 0).r, blend);
-    color = lerp(color, 1.0, a * card_alpha);
-  }
+  [branch] if (text_alpha_a + text_alpha_b > 0.0 && all(t > 0.0) && all(t < 1.0))
+    color = lerp(color, 1.0, saturate(text_b.SampleLevel(samp, t, 0).r * text_alpha_b + text_a.SampleLevel(samp, t, 0).r * text_alpha_a));
+  t = (i.pos.xy - note.xy) / max(note.zw, 1.0);
+  [branch] if (note_alpha > 0.0 && all(t > 0.0) && all(t < 1.0)) color = lerp(color, 1.0, note_a.SampleLevel(samp, t, 0).r * note_alpha);
   color += (hash(float3(floor(i.pos.xy), floor(time * 30.0))) - 0.5) * dither;
   return float4(saturate(color) * alpha, alpha);
 }

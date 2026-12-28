@@ -4,7 +4,7 @@ desktop of its own with a stand-in for Explorer's window and checks it starts, s
 Usage: python covers.py <aeri-wallpaper.exe> <empty working folder>"""
 import ctypes, json, math, os, shutil, socket, struct, subprocess, sys, threading, time
 from ctypes import wintypes as wt
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
 work = os.path.abspath(sys.argv[2]); os.makedirs(work, exist_ok=True)
 assert not os.listdir(work), "the working folder has to be empty"
 exe = shutil.copy(sys.argv[1], work)
@@ -38,6 +38,11 @@ bad = 0
 def check(what, ok, seen=""):
     global bad
     bad += not ok; print("ok    " if ok else "WRONG ", what, seen, flush=True)
+def send(con, m):
+    b = json.dumps(m, separators=(",", ":")).encode(); con.sendall(b"\x81" + (bytes([len(b)]) if len(b) < 126 else b"\x7e" + struct.pack(">H", len(b))) + b)
+url = lambda s: "file:///" + os.path.join(work, s + ".png").replace("\\", "/")
+def mixing(con, a, b, wait, length, look="stack"):
+    t = {s[0]: s for s in SONGS}[b]; send(con, dict(mix={"from": a, "id": b, "title": t[1], "artist": t[2], "cover_url": url(b), "look": look, "in": wait, "len": length, "swap": length / 2}))
 seen = {}
 for name, title, artist, _ in SONGS:
     p = subprocess.Popen([exe, "--picture", os.path.join(work, name + ".bmp"), "--bars"], env=env)
@@ -46,6 +51,31 @@ for name, title, artist, _ in SONGS:
     seen[name] = im.resize((1, 1), box=(0, 0, im.width // 4, im.height // 2)).getpixel((0, 0))
 check("reef is blue-green", seen["reef"][2] > 1.5 * seen["reef"][0], seen["reef"])
 check("a white cover is dark and warm", max(seen["paper"]) < 140 and seen["paper"][0] > 1.5 * seen["paper"][2], seen["paper"])
+
+# ---- Automix: what's there after a mix, or after one that's called off; bars sent by Aeri
+def shot(name, secs, steps):
+    f = os.path.join(work, name + ".bmp"); p = subprocess.Popen([exe, "--picture", f, str(secs)], env=env); con = accept()
+    for s in steps:
+        time.sleep(s) if isinstance(s, (int, float)) else s(con)
+    p.wait(20); con.close(); return Image.open(f).convert("RGB").resize((320, 180))
+song = lambda i, playing=True: lambda con: say(con, *SONGS[i][:3], playing)
+plan = lambda *a: lambda con: mixing(con, *a)
+off = lambda con: send(con, dict(mix=None))
+plain = [shot(f"plain{i}", 3, [song(i)]) for i in (0, 1)]
+apart = lambda a, b: sum(ImageStat.Stat(ImageChops.difference(a, b)).mean)
+def like(what, im, i): d = [round(apart(im, p), 1) for p in plain]; check(what, d[i] < 1.5 and d[1 - i] > 5, d)
+like("a mix is over: the next song", shot("over", 4, [song(0), plan("dusk", "reef", -5, 6)]), 1)
+like("called off: the song before", shot("off", 4.5, [song(0), plan("dusk", "reef", -2, 12), 1.2, off]), 0)
+like("Aeri names the next song early: still the one that's heard", shot("early", 3, [song(0), plan("dusk", "reef", 14, 12), .4, song(1)]), 0)
+like("the one after it is announced: the next song stays", shot("after", 5, [song(0), plan("dusk", "reef", -5, 6), .9, plan("reef", "paper", 200, 12)]), 1)
+for look in ("stack", "grow", "line"):
+    im = shot(look, 3, [song(0), plan("dusk", "reef", -3, 12, look)]); d = [round(apart(im, p), 1) for p in plain]; check(f"half way, {look}: between both", min(d) > 5, d)
+def bars(con):
+    song(0)(con)
+    try:
+        while True: con.sendall(b"\x82\x19" + bytes([250] * 12 + [0] * 12 + [60])); time.sleep(.033)
+    except OSError: pass
+im = shot("bars", 3, [bars]).convert("L"); low, high = (im.crop((x, 153, x + 128, 162)).resize((1, 1)).getpixel((0, 0)) for x in (16, 176)); check("bars from Aeri itself", low > high + 15, (low, high))
 
 u, k = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
 for f in (u.CreateDesktopW, u.FindWindowW, u.FindWindowExW, u.CreateWindowExW): f.restype = wt.HANDLE
@@ -82,7 +112,8 @@ p = start("--always")
 try:
     con = accept(); say(con, *SONGS[0][:3]); time.sleep(3); check("a window for each screen, behind the icons", screens() == u.GetSystemMetrics(80), screens())
     a = cpu(p); time.sleep(4); check("load while playing", cpu(p) - a < 1, f"{(cpu(p) - a) / 4 * 100:.1f} % of one core")
-    say(con, *SONGS[0][:3], False); time.sleep(2); a = cpu(p); time.sleep(3); check("paused: no load", cpu(p) - a < 0.05, f"{cpu(p) - a:.3f} s")
+    mixing(con, "dusk", "reef", 1, 6); say(con, *SONGS[1][:3]); time.sleep(1.5); a = cpu(p); time.sleep(4); check("load in a mix", cpu(p) - a < 1, f"{(cpu(p) - a) / 4 * 100:.1f} % of one core"); time.sleep(3)
+    say(con, *SONGS[0][:3]); time.sleep(2); say(con, *SONGS[0][:3], False); time.sleep(2); a = cpu(p); time.sleep(3); check("paused: no load", cpu(p) - a < 0.05, f"{cpu(p) - a:.3f} s")
     codes = [ended(start("--switch", w)) for w in ("bars", "cover", "pulse", "nonsense")]; time.sleep(0.5)
     check("--switch", codes == [0, 0, 0, 2] and {"bars=0", "cover=0", "pulse=0"} <= set(ini()), (codes, ini()))
     ended(start("--switch", "background")); say(con, *SONGS[1][:3]); time.sleep(2.5); check("switched off: gone", screens() == 0, screens())
