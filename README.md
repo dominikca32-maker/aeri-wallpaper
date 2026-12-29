@@ -9,14 +9,14 @@
 - **The cover's colours**, slowly flowing, crossfading from song to song.
 - **Bars to the music**, from Aeri's sound only, not from games or calls.
 - **Cover with title and artist** in the middle.
-- **Goes along with Automix:** with a version of Aeri that mixes songs (Automix) and announces it, covers and colours move over while the songs do, in the look you chose in Aeri.
+- **Goes along with Automix:** with [Aeri Automix](https://github.com/dominikca32-maker/aeri-automix), covers and colours move over while the songs do, in the look you chose in Aeri.
 - **No glare:** white and grey covers become dark, warm light instead of a white screen.
 - **Your wallpaper stays untouched.** Close Aeri and it is back.
 - **Light:** nothing is drawn while the music is paused, windows cover the desktop, or the screen is locked. Otherwise about 2 % of one processor core on the PC it was made on.
 
 ## Watch it change
 
-With an Aeri that has Automix, the desktop goes along with each mix, in the look you chose there. The official Aeri doesn't have it, there the colours crossfade when the song changes. All pictures show the real program with made-up songs.
+With [Aeri Automix](https://github.com/dominikca32-maker/aeri-automix), the desktop goes along with each mix, in the look you chose there. The official Aeri doesn't have it, there the colours crossfade when the song changes. All pictures show the real program with made-up songs.
 
 **Stacked covers**
 
@@ -42,7 +42,7 @@ With an Aeri that has Automix, the desktop goes along with each mix, in the look
 2. In Aeri, open the settings, **Connections**, and switch on **Stream Deck**. The song and cover come from there; you don't need a Stream Deck.
 3. Start it. Everything else is in the menu of the bars symbol beside the clock.
 
-Needs Windows 11, or Windows 10 from version 2004. It was made and tested on Windows 11 only. If the music plays on a Chromecast speaker, the bars need an Aeri that sends them itself. With the official Aeri you get the colours without bars.
+Needs Windows 11, or Windows 10 from version 2004. It was made and tested on Windows 11 only. If the music plays on a Chromecast speaker, the bars need [Aeri Automix](https://github.com/dominikca32-maker/aeri-automix). With the official Aeri you get the colours without bars.
 
 Settings are kept in `aeri-wallpaper.ini` beside the exe, messages in `aeri-wallpaper.log`. The only thing it fetches from the internet is the cover, from the address Aeri gives.
 
@@ -52,7 +52,7 @@ For a Stream Deck or a shortcut: `aeri-wallpaper.exe --switch background`, or `b
 
 ## Lamps too?
 
-[Aeri Room Ambience](https://github.com/dominikca32-maker/aeri-room-ambience) puts the same colours on your lamps. Both work on their own.
+[Aeri Room Ambience](https://github.com/dominikca32-maker/aeri-room-ambience) puts the same colours on your lamps. Both work on their own. [All of it in one download](https://github.com/dominikca32-maker/aeri-all-in-one), with a version of Aeri that mixes songs like a DJ.
 
 ## Build
 

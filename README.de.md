@@ -9,14 +9,14 @@
 - **Die Farben des Covers**, langsam fließend, mit weichem Übergang von Lied zu Lied.
 - **Balken zur Musik**, nur aus dem Ton von Aeri, nicht von Spielen oder Anrufen.
 - **Cover mit Titel und Künstler** in der Mitte.
-- **Geht mit Automix mit:** Mit einer Aeri-Version, die Lieder mischt (Automix) und das ankündigt, wechseln Cover und Farben zusammen mit den Liedern, in der Ansicht, die in Aeri eingestellt ist.
+- **Geht mit Automix mit:** Mit [Aeri Automix](https://github.com/dominikca32-maker/aeri-automix) wechseln Cover und Farben zusammen mit den Liedern, in der Ansicht, die in Aeri eingestellt ist.
 - **Kein grelles Weiß:** Weiße und graue Cover werden dunkel und warm.
 - **Dein Hintergrundbild bleibt unverändert.** Ist Aeri zu, ist es wieder da.
 - **Sparsam:** Bei Pause, hinter Fenstern und bei gesperrtem Bildschirm wird nichts gezeichnet. Sonst waren es auf dem PC, auf dem es entstand, rund 2 % eines Prozessorkerns.
 
 ## So sieht der Wechsel aus
 
-Mit einem Aeri, das Automix hat, geht der Desktop bei jedem Übergang mit, in der Ansicht, die dort eingestellt ist. Das offizielle Aeri hat kein Automix, dort blenden die Farben beim Liedwechsel über. Alle Bilder zeigen das echte Programm mit erfundenen Liedern.
+Mit [Aeri Automix](https://github.com/dominikca32-maker/aeri-automix) geht der Desktop bei jedem Übergang mit, in der Ansicht, die dort eingestellt ist. Das offizielle Aeri hat kein Automix, dort blenden die Farben beim Liedwechsel über. Alle Bilder zeigen das echte Programm mit erfundenen Liedern.
 
 **Cover-Stapel**
 
@@ -42,7 +42,7 @@ Mit einem Aeri, das Automix hat, geht der Desktop bei jedem Übergang mit, in de
 2. In Aeri in den Einstellungen unter **Verbindungen** den Schalter **Stream Deck** einschalten. Von dort kommen Lied und Cover, ein Stream Deck brauchst du nicht.
 3. Starten. Alles Weitere steht im Menü des Balken-Symbols neben der Uhr.
 
-Nötig ist Windows 11 oder Windows 10 ab Version 2004. Entstanden und getestet ist es nur unter Windows 11. Läuft die Musik auf einem Chromecast-Lautsprecher, gibt es Balken nur mit einem Aeri, das sie selbst schickt. Mit dem offiziellen Aeri siehst du die Farben ohne Balken.
+Nötig ist Windows 11 oder Windows 10 ab Version 2004. Entstanden und getestet ist es nur unter Windows 11. Läuft die Musik auf einem Chromecast-Lautsprecher, gibt es Balken nur mit [Aeri Automix](https://github.com/dominikca32-maker/aeri-automix). Mit dem offiziellen Aeri siehst du die Farben ohne Balken.
 
 Einstellungen stehen in `aeri-wallpaper.ini` neben der exe, Meldungen in `aeri-wallpaper.log`. Aus dem Internet holt das Programm nur das Cover, von der Adresse, die Aeri nennt.
 
@@ -52,7 +52,7 @@ Für ein Stream Deck oder eine Verknüpfung: `aeri-wallpaper.exe --switch backgr
 
 ## Auch die Lampen?
 
-[Aeri Room Ambience](https://github.com/dominikca32-maker/aeri-room-ambience) bringt dieselben Farben auf deine Lampen. Beide Programme laufen auch einzeln.
+[Aeri Room Ambience](https://github.com/dominikca32-maker/aeri-room-ambience) bringt dieselben Farben auf deine Lampen. Beide Programme laufen auch einzeln. [Alles in einem Download](https://github.com/dominikca32-maker/aeri-all-in-one), mit einer Aeri-Version, die Lieder wie ein DJ mischt.
 
 ## Lizenz
 
