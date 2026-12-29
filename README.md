@@ -2,27 +2,47 @@
 
 **English** · [Deutsch](README.de.md)
 
-**[Aeri](https://github.com/grapedjuice/aeri)'s cover colours and visualizer as your Windows desktop background.** Behind the icons, on every screen, and light enough to forget about.
+**Your Windows desktop in the colours of the song that's playing.** The background and visualizer of [Aeri](https://github.com/grapedjuice/aeri), a YouTube Music app, behind the icons, on every screen, and light enough to forget about.
 
 ![The background for a made-up song](docs/dusk.png)
 
 - **The cover's colours**, slowly flowing, crossfading from song to song.
 - **Bars to the music**, from Aeri's sound only, not from games or calls.
 - **Cover with title and artist** in the middle.
-- **Goes along with Automix:** if your Aeri has it and announces its mixes, covers and colours move over while the songs do, in the look you chose in Aeri.
+- **Goes along with Automix:** with a version of Aeri that mixes songs (Automix) and announces it, covers and colours move over while the songs do, in the look you chose in Aeri.
 - **No glare:** white and grey covers become dark, warm light instead of a white screen.
 - **Your wallpaper stays untouched.** Close Aeri and it is back.
 - **Light:** nothing is drawn while the music is paused, windows cover the desktop, or the screen is locked. Otherwise about 2 % of one processor core on the PC it was made on.
 
-![Another made-up song](docs/reef.png)
+## Watch it change
+
+With an Aeri that has Automix, the desktop goes along with each mix, in the look you chose there. The official Aeri doesn't have it, there the colours crossfade when the song changes. All pictures show the real program with made-up songs.
+
+**Stacked covers**
+
+![The next cover moves out from behind the old one while the desktop turns from warm red to green](docs/transition.gif)
+
+| Small to big | Just a line |
+| :---: | :---: |
+| ![The small next cover grows while the old one fades](docs/transition-grow.gif) | ![A line names the next song, then the cover fades in place](docs/transition-line.gif) |
+
+<details>
+<summary><b>More pictures</b></summary>
+
+![A purple song](docs/screenshot-bloom.png)
+![A warm song](docs/screenshot-lanterns.png)
+![The next song is announced above the cover](docs/screenshot-next-line.png)
+![A blue-green song](docs/reef.png)
+
+</details>
 
 ## Start
 
 1. Download `aeri-wallpaper.exe` from [Releases](https://github.com/dominikca32-maker/aeri-wallpaper/releases) into a folder of its own. There is no installer. The exe is not signed, so Windows may warn about it the first time.
-2. In Aeri, open the settings, **Connections**, and switch on **Stream Deck**. The song and cover come from there.
+2. In Aeri, open the settings, **Connections**, and switch on **Stream Deck**. The song and cover come from there; you don't need a Stream Deck.
 3. Start it. Everything else is in the menu of the bars symbol beside the clock.
 
-Needs Windows 11, or Windows 10 from version 2004. It was made and tested on Windows 11 only. If Aeri plays on a speaker in the network, there is no sound on the PC: bars then only show with an Aeri that sends them itself, otherwise you get the colours without bars.
+Needs Windows 11, or Windows 10 from version 2004. It was made and tested on Windows 11 only. If the music plays on a Chromecast speaker, the bars need an Aeri that sends them itself. With the official Aeri you get the colours without bars.
 
 Settings are kept in `aeri-wallpaper.ini` beside the exe, messages in `aeri-wallpaper.log`. The only thing it fetches from the internet is the cover, from the address Aeri gives.
 

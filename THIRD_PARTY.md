@@ -1,6 +1,7 @@
 # Sources
 
-- **Aeri** (https://github.com/PhucDaizz/ytm-rs), GPL-3.0: the colours (`src/art.rs`), the background and bars (`src/shader.hlsl`) and the measuring of the sound (`src/sound.rs`).
+- **Aeri** (https://github.com/grapedjuice/aeri), GPL-3.0: the colours (`src/art.rs`), the background and bars (`src/shader.hlsl`) and the measuring of the sound (`src/sound.rs`).
+- **Aeri with Automix** (https://github.com/PhucDaizz/ytm-rs), GPL-3.0: where the covers and words are during a mix (`src/mix.rs`).
 - **Kawarp**, Copyright (c) 2026 Better Lyrics, MIT: what Aeri's background is ported from.
 - **webgl-noise**, Copyright (C) 2011 Ashima Arts, MIT: the simplex noise in the shader.
 - **Rust crates** `windows` (Microsoft), `serde`, `serde_json` and what they build on (`itoa`, `memchr`, `zmij` and others, see `Cargo.lock`), used under the MIT license below.
